@@ -1,16 +1,22 @@
-# 栖麓（Qilu）v1.0.0
+# 栖麓（Qilu）v1.0.1
 
 栖麓是一款面向高校学生的本地优先（Local-First）Android 校园效率应用，首发适配湖南师范大学。界面采用「岳麓松绿」配色，日常事项、课表和账本可以离线使用。无广告，无需注册栖麓账号。核心记录保存在本机，应用没有自建云端同步服务。
 
-**首次使用**　先新建一条有提醒的事项，再导入课表并核对学期起始日。需要实时查询时，到「我的」登录相应平台。联网助手默认需要另行配置，离线功能无需 API Key。
+**首次使用**　先新建一条有提醒的事项，再导入课表并核对学期起始日。需要实时查询时，到「我的」登录相应平台。夙烟默认离线，离线功能无需 API Key。
 
 ## 功能指南
+
+夙烟默认离线。在「夙烟 → 联网设置」二选一，填入自己申请的密钥或令牌。测试成功后，Android 使用系统密钥库和 AES-GCM 加密保存在本机。移除密钥即可恢复离线。
+
+- **DeepSeek 官方接口** 使用 `api.deepseek.com/chat/completions` · `deepseek-flash`。Android 联网识别 Word 时上传文档。
+- **湖南师大开物接口** 使用 `models.hunnu.edu.cn/standard/v1/chat/completions` · `deepseek-v4.1-flash`。事项和课表导入先在本机读取 `.docx`，仅发送提取的正文和识别所需信息。旧版 `.doc` 请先另存为 `.docx`。
+
 
 ### 事项与学习
 
 - 为分组设置颜色和重要性，用字号突出重点。「临期事项」按紧迫程度整理近两天的任务和逾期项。勾选完成后同步取消对应闹铃，恢复未完成时重新安排有效提醒。删除前在居中弹窗确认。
 - 从文字、截图或文件导入，逐项核对识别结果再保存。在「学习进度」拆分计划并按日打卡。
-- 「夙烟」支持应用内互动和可拖动的 Android 悬浮伙伴。离线可查询记录、生成操作建议。配置 DeepSeek 后可用自然语言整理事项、解析课表和识别快递截图。批量删除每次至多 100 项，先勾选确认，误删后可一键撤销。
+- 「夙烟」支持应用内互动和可拖动的 Android 悬浮伙伴。离线可查询记录、生成操作建议。配置联网接口后可用自然语言整理事项、解析课表和识别快递截图。批量删除每次至多 100 项，先勾选确认，误删后可一键撤销。
 
 ### 课表与调课
 
@@ -45,15 +51,15 @@
 | Android | 纯 Java，最低 API 26，编译与目标 API 35。通过 PowerShell 调用 Android SDK，无 Gradle 和重型原生 SDK。 |
 | 混合界面 | 系统 WebView、HTTPS 本地资源白名单、AndroidInbox JSBridge、PortalBar 原生顶栏、AppWidgetProvider、AlarmManager。 |
 | 前端 | 无框架 JavaScript（使用 ES2020 等现代语法）、HTML 和 CSS。Tesseract.js 与内嵌中英文 OCR 数据、SheetJS、DOCX 解析、jsQR 识别和 qrcode.js 生成。 |
-| 联网扩展 | DeepSeek Chat Completions（OpenAI 兼容的消息格式）。桌面 Node 服务和 Android 原生连接共用 assistant-core.js 中的解析与校验逻辑。 |
-| 验证 | Node 内置 node:test 共 196 项，Java 测试 19 类，Python + Playwright 四宽度 Chrome 布局与主题色审计，APK 签名、资源、DEX 和隐私核验。 |
+| 联网扩展 | 默认离线。「夙烟 → 联网设置」可选 DeepSeek 官方接口或湖南师大开物接口，均使用兼容 OpenAI 的 Chat Completions 格式。Android 加密保存用户自行申请的凭据。桌面 Node 服务和 Android 原生连接共用 assistant-core.js 中的解析与校验逻辑。 |
+| 验证 | Node 内置 node:test 共 200 项，Java 测试 20 类，Python + Playwright 四宽度 Chrome 布局与主题色审计，APK 签名、资源、DEX 和隐私核验。 |
 
 ## 工作原理
 
 ~~~mermaid
 flowchart LR
   Desktop[桌面浏览器] <--> Node[本机 Node 服务]
-  Node --> AI[可选 DeepSeek]
+  Node --> AI[可选 DeepSeek 或开物]
   UI[WebView 本地前端] <--> State[(本机业务数据)]
   UI <--> Bridge[AndroidInbox]
   Bridge <--> Java[原生服务]
@@ -88,9 +94,12 @@ release/                 本地发布包存放位置，Git 忽略 APK
 
 ## 快速开始
 
+首次安装时夙烟默认离线。如需联网，打开「夙烟 → 联网设置」，选择 DeepSeek 官方接口或湖南师大开物接口，输入自行申请的对应凭据，点击「测试并保存」。凭据加密保存在本机。
+
+
 ### 安装
 
-在仓库的 Releases 页面选择已发布版本，下载 `栖麓v1.0.apk`。若尚未发布，可按下方步骤自行构建。Android 8.0 及以上可安装。核对发布说明中的 SHA-256 后，按系统提示授权安装。覆盖安装需要相同包名、兼容版本号和相同签名。自行构建的应用通常使用不同证书，请先备份数据。
+在仓库的 Releases 页面选择已发布版本，下载 `栖麓v1.0.1.apk`。若尚未发布，可按下方步骤自行构建。Android 8.0 及以上可安装。核对发布说明中的 SHA-256 后，按系统提示授权安装。覆盖安装需要相同包名、兼容版本号和相同签名。自行构建的应用通常使用不同证书，请先备份数据。
 
 ### 桌面预览
 
@@ -100,7 +109,7 @@ release/                 本地发布包存放位置，Git 忽略 APK
 node outputs/事项收件箱-助手服务.mjs
 ~~~
 
-打开 <http://127.0.0.1:47831/>。可用环境变量 `DEADLINE_INBOX_PORT` 改端口，按需在启动前设置 `DEEPSEEK_API_KEY`。请勿提交密钥。桌面可体验离线导入和数据管理，短信、系统闹铃、官方门户与小组件需要 Android 设备。
+打开 <http://127.0.0.1:47831/>。可用环境变量 `DEADLINE_INBOX_PORT` 改端口，默认使用 `DEEPSEEK_API_KEY`。使用开物时，在启动前设置 `QILU_AI_PROVIDER=hunnu` 和 `HUNNU_API_KEY`。未提供所选接口的凭据时保持离线。请勿提交密钥。桌面可体验离线导入和数据管理，短信、系统闹铃、官方门户与小组件需要 Android 设备。
 
 ### 从源码构建
 
@@ -111,7 +120,7 @@ node --test android-inbox/test/*.cjs
 powershell -NoProfile -ExecutionPolicy Bypass -File android-inbox/build.ps1 -ProjectSdk $env:ANDROID_SDK_ROOT
 ~~~
 
-成功后在 outputs 中得到 `栖麓v1.0.apk` 和同内容的 `事项收件箱-Android测试版.apk`。首次构建自动生成本地测试签名，默认保存在 android-inbox/.build，也可用 `-SigningDirectory` 指定外部目录。脚本使用公开的测试口令。自行发行时应单独管理签名和口令，禁止公开签名文件。
+成功后在 outputs 中得到 `栖麓v1.0.1.apk` 和同内容的 `事项收件箱-Android测试版.apk`。首次构建自动生成本地测试签名，默认保存在 android-inbox/.build，也可用 `-SigningDirectory` 指定外部目录。脚本使用公开的测试口令。自行发行时应单独管理签名和口令，禁止公开签名文件。
 
 ### 回归验证
 
@@ -119,14 +128,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File android-inbox/build.ps1 -Pro
 
 ~~~powershell
 python -m pip install playwright
-python android-inbox/test/qilu-v100-chrome.py
+python android-inbox/test/qilu-v101-chrome.py
 ~~~
 
-审计在 320、390、768、1440 px 下运行，结果写入 outputs/qilu-v100-evidence。旧版本脚本用于留存当时的回归场景。发布连续性检查还需要 SDK Platform Tools、原版 v0.11.4 APK 和同证书签名的两个新版输出。将旧包按原名 `栖麓-v0.11.4-Android测试版.apk` 放入 outputs，再运行以下命令。自行生成的新签名无法通过这一项。
+审计在 320、390、768、1440 px 下运行，结果写入 outputs/qilu-v101-evidence。旧版本脚本用于留存当时的回归场景。发布连续性检查还需要 SDK Platform Tools、原版 v1.0.0 APK 和同证书签名的两个新版输出。将旧包按原名 `栖麓v1.0.apk` 放入 outputs，将同一新版包复制到 release 并清除该目录的旧包，确保工作树无签名文件（可用外部签名目录），再运行以下命令。自行生成的新签名无法通过这一项。
 
 ~~~powershell
 $env:QILU_SDK=$env:ANDROID_SDK_ROOT
-python android-inbox/test/verify-qilu-v100-apk.py
+python android-inbox/test/verify-qilu-v101-apk.py
 ~~~
 
 ### 适配其他高校

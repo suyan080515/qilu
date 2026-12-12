@@ -69,8 +69,8 @@ public final class QiluV0111Test {
         Element manifest=DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(Paths.get(System.getProperty("qilu.project","android-inbox"),"AndroidManifest.xml").toFile()).getDocumentElement();
         check(MainActivity.class.getPackage().getName().equals(manifest.getAttribute("package")));
-        check("35".equals(manifest.getAttribute("android:versionCode")));
-        check("1.0.0".equals(manifest.getAttribute("android:versionName")));
+        check("36".equals(manifest.getAttribute("android:versionCode")));
+        check("1.0.1".equals(manifest.getAttribute("android:versionName")));
         System.out.println("QiluV0111Test: "+checks+" checks passed");
     }
 }

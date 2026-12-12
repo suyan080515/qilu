@@ -27,6 +27,22 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class AssistantConnection {
     private static final String ALIAS = "cn.suyan.inbox.assistant";
+    static final String PROVIDER_DEEPSEEK = "deepseek";
+    static final String PROVIDER_HUNNU = "hunnu";
+
+    static String normalizeProvider(String provider) {
+        return PROVIDER_HUNNU.equals(provider) ? PROVIDER_HUNNU : PROVIDER_DEEPSEEK;
+    }
+    static boolean supportsWordUpload(String provider) { return PROVIDER_DEEPSEEK.equals(normalizeProvider(provider)); }
+    static String endpointFor(String provider) {
+        return PROVIDER_HUNNU.equals(provider) ? "https://models.hunnu.edu.cn/standard/v1/chat/completions" : ENDPOINT;
+    }
+    static String modelFor(String provider) { return PROVIDER_HUNNU.equals(provider) ? "deepseek-v4.1-flash" : MODEL; }
+    static String providerLabel(String provider) { return PROVIDER_HUNNU.equals(provider) ? "湖南师大开物接口" : "DeepSeek 官方接口"; }
+    static boolean validKey(String key) { return key != null && key.matches("[A-Za-z0-9._-]{16,2048}"); }
+    String provider() { return normalizeProvider(prefs.getString("provider", PROVIDER_DEEPSEEK)); }
+    boolean supportsWordUpload() { return supportsWordUpload(provider()); }
+
     private static final String ENDPOINT = "https://api.deepseek.com/chat/completions";
     private static final String FILES = "https://api.deepseek.com/files";
     private static final String MODEL = "deepseek-flash";
@@ -68,16 +84,19 @@ final class AssistantConnection {
         return generator.generateKey();
     }
 
-    synchronized void save(String key) throws Exception {
+    synchronized void save(String key) throws Exception { save(provider(), key); }
+
+    synchronized void save(String provider, String key) throws Exception {
+        if (!validKey(key)) throw new IOException();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, keystoreKey(true));
         String secret = Base64.encodeToString(cipher.doFinal(key.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
         String iv = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP);
-        if (!prefs.edit().putString(SECRET, secret).putString(IV, iv).commit()) throw new IOException();
+        if (!prefs.edit().putString("provider", normalizeProvider(provider)).putString(SECRET, secret).putString(IV, iv).commit()) throw new IOException();
     }
 
     synchronized void clear() {
-        prefs.edit().remove(SECRET).remove(IV).putBoolean(PERSONAL_DISABLED, true).apply();
+        prefs.edit().remove(SECRET).remove(IV).remove("provider").putBoolean(PERSONAL_DISABLED, true).apply();
     }
 
     synchronized void enablePersonal() { prefs.edit().remove(PERSONAL_DISABLED).apply(); }
@@ -88,7 +107,7 @@ final class AssistantConnection {
             if (!prefs.contains(SECRET)) {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(assets.open(PERSONAL_ASSET), StandardCharsets.UTF_8))) {
                     String key = reader.readLine();
-                    if (key == null || !key.matches("[A-Za-z0-9_-]{16,160}")) throw new IOException();
+                    if (!validKey(key)) throw new IOException();
                     return key;
                 }
             }
@@ -96,23 +115,33 @@ final class AssistantConnection {
             byte[] secret = Base64.decode(prefs.getString(SECRET, ""), Base64.NO_WRAP);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, keystoreKey(false), new GCMParameterSpec(128, iv));
-            return new String(cipher.doFinal(secret), StandardCharsets.UTF_8);
+            String key = new String(cipher.doFinal(secret), StandardCharsets.UTF_8);
+            if (!validKey(key)) throw new IOException();
+            return key;
         } catch (Exception e) {
             throw new Failure("无法读取本机密钥，请到「联网设置」重新填写。");
         }
     }
 
-    void test(String key) throws Failure {
-        complete(key, "Return exactly the JSON object {\"ok\":true}.", "Connection test only. Return JSON.", 64);
+    void test(String key) throws Failure { test(provider(), key); }
+
+    void test(String provider, String key) throws Failure {
+        if (!validKey(key)) throw new Failure("请输入有效的密钥或令牌。");
+        request(normalizeProvider(provider), key, "Return exactly the JSON object {\"ok\":true}.", "Connection test only. Return JSON.", 64, 50000);
     }
 
-    JSONObject completeWord(String key, String system, String input, int limit, byte[] document, boolean legacy) throws Failure {
+    JSONObject completeWord(String system, String input, int limit, byte[] document, boolean legacy) throws Failure {
+        String key;
+        synchronized (this) {
+            if (!supportsWordUpload()) throw new Failure("开物接口仅支持 Word 正文，请使用 .docx 重新导入。");
+            key = read();
+        }
         String fileId = uploadWord(key, document, legacy);
         try {
             JSONArray content = new JSONArray()
                 .put(new JSONObject().put("type", "text").put("text", input))
                 .put(new JSONObject().put("type", "file").put("file_id", fileId));
-            return complete(key, system, content, limit);
+            return request(PROVIDER_DEEPSEEK, key, system, content, limit, 50000);
         } catch (Failure e) { throw e; }
         catch (Exception e) { throw new Failure("夙烟未能读取 Word 识别结果，请重试。"); }
         finally { removeUploadedWord(key, fileId); }
@@ -193,22 +222,33 @@ final class AssistantConnection {
         return value;
     }
 
-    JSONObject complete(String key, String system, Object user, int limit) throws Failure {
-        return complete(key, system, user, limit, 50000);
+    static JSONObject buildRequestBody(String provider, String system, Object user, int limit) throws org.json.JSONException {
+        JSONObject body = new JSONObject().put("model", modelFor(provider))
+            .put("response_format", new JSONObject().put("type", "json_object"))
+            .put("max_tokens", limit)
+            .put("messages", new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", system))
+                .put(new JSONObject().put("role", "user").put("content", user)));
+        if (PROVIDER_DEEPSEEK.equals(provider)) body.put("thinking", new JSONObject().put("type", "disabled"));
+        return body;
     }
 
-    JSONObject complete(String key, String system, Object user, int limit, int timeoutMs) throws Failure {
+    JSONObject complete(String system, Object user, int limit, int timeoutMs) throws Failure {
+        // Snapshot the pair together so switching providers never redirects an in-flight key.
+        String selected, key;
+        synchronized (this) {
+            selected = provider();
+            key = read();
+        }
+        return request(selected, key, system, user, limit, timeoutMs);
+    }
+
+    private JSONObject request(String provider, String key, String system, Object user, int limit, int timeoutMs) throws Failure {
         HttpsURLConnection http = null;
         try {
-            JSONObject request = new JSONObject().put("model", MODEL)
-                .put("thinking", new JSONObject().put("type", "disabled"))
-                .put("response_format", new JSONObject().put("type", "json_object"))
-                .put("max_tokens", limit)
-                .put("messages", new JSONArray()
-                    .put(new JSONObject().put("role", "system").put("content", system))
-                    .put(new JSONObject().put("role", "user").put("content", user)));
+            JSONObject request = buildRequestBody(provider, system, user, limit);
             byte[] payload = request.toString().getBytes(StandardCharsets.UTF_8);
-            http = connect(ENDPOINT, key, "POST", readTimeout(timeoutMs));
+            http = connect(endpointFor(provider), key, "POST", readTimeout(timeoutMs));
             http.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             http.setDoOutput(true);
             http.setFixedLengthStreamingMode(payload.length);

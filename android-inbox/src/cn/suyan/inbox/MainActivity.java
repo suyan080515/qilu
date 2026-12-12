@@ -18,6 +18,10 @@ import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.*;
 import android.widget.Button;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
@@ -484,18 +488,35 @@ public final class MainActivity extends Activity {
     private void configureAssistant() {
         if(!active)return;
         EditText keyInput = new EditText(this);
-        keyInput.setHint("API 密钥");
         keyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        FrameLayout field = new FrameLayout(this);
+        keyInput.setSingleLine(true);
+        keyInput.setSaveEnabled(false);
+        ScrollView field = new ScrollView(this);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
         int inset = Math.round(24 * getResources().getDisplayMetrics().density);
-        field.setPadding(inset, 0, inset, 0);
-        field.addView(keyInput);
+        form.setPadding(inset, 0, inset, 0);
+        field.addView(form);
+        RadioGroup providers = new RadioGroup(this);
+        RadioButton official = new RadioButton(this), campus = new RadioButton(this);
+        official.setId(android.view.View.generateViewId());
+        campus.setId(android.view.View.generateViewId());
+        official.setText("DeepSeek 官方接口\napi.deepseek.com · deepseek-flash");
+        campus.setText("湖南师大开物接口\nmodels.hunnu.edu.cn · deepseek-v4.1-flash");
+        providers.addView(official);
+        providers.addView(campus);
+        form.addView(providers);
+        form.addView(keyInput);
+        providers.setOnCheckedChangeListener((group, id) -> {
+            keyInput.getText().clear();
+            keyInput.setError(null);
+            keyInput.setHint(id == campus.getId() ? "湖南师大开物 API 令牌" : "DeepSeek API 密钥");
+        });
+        providers.check(AssistantConnection.PROVIDER_HUNNU.equals(assistant.provider()) ? campus.getId() : official.getId());
         boolean configured = assistant.configured();
         boolean personal = assistant.personalBuild();
-        String message = configured ? "已配置密钥。若要更换，请填写新密钥。"
-            : "填写 API 密钥后，可在手机上联网识别和对话。密钥加密保存在这台设备上。";
-        if (personal) message = configured ? "夙烟已配置联网。可关闭联网识别，或填写其他密钥。"
-            : "可启用预配密钥，或填写其他密钥。";
+        String message = configured ? "当前已配置：" + AssistantConnection.providerLabel(assistant.provider()) + "。可切换接口或更换密钥。"
+            : "当前离线。请选择接口并填写自己的密钥或令牌，测试通过后将加密保存在本机。";
         AlertDialog.Builder prompt = new AlertDialog.Builder(this).setTitle("夙烟 · 联网设置")
             .setMessage(message)
             .setView(field).setNegativeButton("取消", null).setPositiveButton("测试并保存", null);
@@ -514,30 +535,35 @@ public final class MainActivity extends Activity {
         dialog.show();
         Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(view -> {
-            String key = keyInput.getText().toString().trim();
-            if (!key.matches("[A-Za-z0-9_-]{16,160}")) { keyInput.setError("请输入有效格式的 API 密钥。"); return; }
+            String selectedProvider = campus.isChecked() ? AssistantConnection.PROVIDER_HUNNU : AssistantConnection.PROVIDER_DEEPSEEK;
+            String key = keyInput.getText().toString();
+            if (!AssistantConnection.validKey(key)) { keyInput.setError("请输入有效格式的 API 密钥。"); return; }
+            official.setEnabled(false);
+            campus.setEnabled(false);
             keyInput.setEnabled(false);
             save.setEnabled(false);
             save.setText("正在测试…");
             if (configured || personal) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
             workers.execute(() -> {
                 String error = null;
-                try { assistant.test(key); }
+                try { assistant.test(selectedProvider, key); }
                 catch (AssistantConnection.Failure failure) { error = failure.getMessage(); }
                 String result = error;
                 runOnUiThread(() -> {
                     if (!dialog.isShowing() || isDestroyed()) return;
                     String failure = result;
                     if (failure == null) {
-                        try { assistant.save(key); }
+                        try { assistant.save(selectedProvider, key); }
                         catch (Exception e) { failure = "手机未能加密保存密钥，请重试。"; }
                     }
                     if (failure == null) {
                         keyInput.getText().clear();
                         dialog.dismiss();
                         refreshAssistant();
-                        notice("夙烟已联网，添加事项将默认使用智能识别。");
+                        notice("夙烟已联网（" + AssistantConnection.providerLabel(selectedProvider) + "）");
                     } else {
+                        official.setEnabled(true);
+                        campus.setEnabled(true);
                         keyInput.setEnabled(true);
                         keyInput.setError(failure);
                         save.setEnabled(true);
@@ -720,7 +746,7 @@ public final class MainActivity extends Activity {
                         if(body.length()>2048) throw new UJingClient.Failure("U净请求无效。");
                         json=laundry.request(route,new JSONObject(body)).toString();
                     } else if("status".equals(route)) {
-                        json=new JSONObject().put("enabled",assistant.configured()).toString();
+                        json=new JSONObject().put("enabled",assistant.configured()).put("provider",assistant.provider()).put("wordUpload",assistant.supportsWordUpload()).toString();
                     } else {
                         JSONObject request=new JSONObject(body);
                         String system=request.getString("system");
@@ -734,8 +760,8 @@ public final class MainActivity extends Activity {
                             if(!(input instanceof String)||document.length==0||document.length>12*1024*1024) {
                                 throw new AssistantConnection.Failure("Word 文件需小于 12 MB。");
                             }
-                            json=assistant.completeWord(assistant.read(),system,(String)input,limit,document,request.getBoolean("legacy")).toString();
-                        } else json=assistant.complete(assistant.read(),system,input,limit,request.optInt("timeoutMs",50000)).toString();
+                            json=assistant.completeWord(system,(String)input,limit,document,request.getBoolean("legacy")).toString();
+                        } else json=assistant.complete(system,input,limit,request.optInt("timeoutMs",50000)).toString();
                     }
                 }catch(Exception failure){
                     status=502;

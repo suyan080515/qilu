@@ -63,7 +63,7 @@ test('cloud receives the file and pasted text as separate supported payloads',as
   await c.extract();assert.deepEqual(calls.map(p=>p.mode),['table','text']);assert.equal(c.intake.items.length,2);
 });
 test('Android Word still uses the native completion and merges pasted text',async()=>{
-  const c=setup({android:true,cloudEnabled:true,cloudPreferred:true,wordCompletion:async()=>()=>{},
+  const c=setup({android:true,cloudEnabled:true,cloudPreferred:true,cloudWordUpload:true,wordCompletion:async()=>()=>{},
     InboxAssistant:{extract:async()=>({items:[{title:'Word事项',date:'2026-12-10',time:'09:00'}]})},
     callAssistant:async()=>({items:[{title:'文字事项',date:'2026-12-10',time:'17:00'}]})});
   c.intake.file=file('tasks.doc');c.intake.text='明天17点提交总结';

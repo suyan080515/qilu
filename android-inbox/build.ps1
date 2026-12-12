@@ -108,7 +108,7 @@ try {
     foreach ($test in Get-ChildItem -LiteralPath (Join-Path $work 'test') -File -Filter '*Test.java') {
         Step (Join-Path $javaBin 'java.exe') @("-Dqilu.project=$project",'-cp',$testRunPath,('cn.suyan.inbox.'+$test.BaseName))
     }
-    foreach ($name in @('事项收件箱-Android测试版.apk','栖麓v1.0.apk')) {
+    foreach ($name in @('事项收件箱-Android测试版.apk','栖麓v1.0.1.apk')) {
         $delivery = Join-Path $outputs $name
         Copy-Item -LiteralPath $apk -Destination $delivery -Force
         Get-FileHash -LiteralPath $delivery -Algorithm SHA256

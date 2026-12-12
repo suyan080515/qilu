@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const { RequestError, extractParcels, extract, extractSchedule, consolidateSchedule, assistant } = assistantCore;
-const MODEL = 'deepseek-flash';
-const CHAT_API = 'https://api.deepseek.com/chat/completions';
 const HTML = '事项收件箱-交互原型.html';
 const ASSETS = '事项收件箱-离线识别/';
 const fileTypes = new Map([
@@ -21,13 +19,16 @@ const fileTypes = new Map([
   [ASSETS + 'qilu-mark.png', [ASSETS + 'qilu-mark.png', 'image/png']],
   [ASSETS + 'suyan-spritesheet.webp', [ASSETS + 'suyan-spritesheet.webp', 'image/webp']]
 ]);
-async function completion(fetchImpl, key, system, user, maxTokens, timeout) {
+async function completion(fetchImpl, campus, key, system, user, maxTokens, timeout) {
   if (!key) throw new RequestError(503,'智能助手未配置。仍可使用离线识别。');
   let response;
   try {
-    response = await fetchImpl(CHAT_API, {
+    const endpoint=campus?'https://models.hunnu.edu.cn/standard/v1/chat/completions':'https://api.deepseek.com/chat/completions';
+    const model=campus?'deepseek-v4.1-flash':'deepseek-flash';
+    response = await fetchImpl(endpoint, {
+      redirect:'error',
       method:'POST', headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-      body:JSON.stringify({model:MODEL,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:maxTokens,
+      body:JSON.stringify({model,...(campus?{}:{thinking:{type:'disabled'}}),response_format:{type:'json_object'},max_tokens:maxTokens,
         messages:[{role:'system',content:system},{role:'user',content:user}]}),
       signal:AbortSignal.timeout(timeout??55000)
     });
@@ -71,9 +72,11 @@ function send(res,status,body) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   res.end(JSON.stringify(body));
 }
-export function createAssistantServer({key=process.env.DEEPSEEK_API_KEY,fetchImpl=globalThis.fetch}={}) {
+export function createAssistantServer({key,fetchImpl=globalThis.fetch}={}) {
+  const campus=process.env.QILU_AI_PROVIDER==='hunnu';
+  if(key===undefined) key=campus?process.env.HUNNU_API_KEY:process.env.DEEPSEEK_API_KEY;
   const origin = req => 'http://'+req.headers.host;
-  const requestModel = (system,user,limit,timeout) => completion(fetchImpl,key,system,user,limit,timeout);
+  const requestModel = (system,user,limit,timeout) => completion(fetchImpl,campus,key,system,user,limit,timeout);
   return createServer(async (req,res)=>{
     try {
       if (!/^127\.0\.0\.1:\d+$/.test(req.headers.host||'')) throw new RequestError(403,'仅限本机使用。');

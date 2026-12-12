@@ -74,7 +74,7 @@ window.IntakeFiles = (() => {
     return recognized.length?recognized.flat().slice(0,100):null;
   }
   async function wordContent(file) {
-    if(!/\.docx$/i.test(file.name)) throw new Error('旧版 .doc 需要联网识别。离线时请使用 .docx。');
+    if(!/\.docx$/i.test(file.name)) throw new Error('本机暂时无法读取旧版 .doc，请另存为 .docx 后再导入。');
     const data=new Uint8Array(await file.arrayBuffer());
     const zip=new DataView(data.buffer);
     const invalid=()=>new Error('无法读取这个 .docx。请确认文件能在 Word 中打开，且没有设置打开密码。');

@@ -65,7 +65,7 @@ test('parcels and campus write operations provide structured confirmation data',
 const syntheticMobile='138'+'0'.repeat(8);
 
 test('online payload excludes private fields and credentials and validators reject invented IDs',async()=>{
-  const jwt='eyJabc123.eyJpayload.signature';
+  const jwt=['eyJ'+'A'.repeat(6),'B'.repeat(10),'C'.repeat(9)].join('.');
   const marker='sample-only-key-data';
   const context=skills.snapshot({...state,ujingFavorites:[{name:'一栋',free:2,mobile:syntheticMobile,token:marker}],
     studyPlans:[{...state.studyPlans[0],title:'复习 '+syntheticMobile,cookie:marker}]},today);

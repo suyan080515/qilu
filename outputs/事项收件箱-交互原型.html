@@ -479,7 +479,7 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
   let intakeGroupTarget=null;
   const intake={text:'',reference:'',file:null,imageUrl:'',phase:'input',items:[],pending:[],message:'',error:'',busy:false};
   const apiHere=Boolean(android)||(location.protocol==='http:'&&location.hostname==='127.0.0.1');
-  let cloudEnabled=false;
+  let cloudEnabled=false, cloudWordUpload=false;
   let exactAllowed=false;
   let syncedTasks='';
   let syncedSchedule='';
@@ -643,7 +643,8 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
     cloudAvailable:()=>cloudEnabled,
     consolidateCloud:payload=>callAssistant('schedule-consolidate',payload),
     async extractCloud({text,file,kind,reference,weekStart}) {
-      if(android&&kind==='word') return InboxAssistant.extractSchedule({text,reference,weekStart},await wordCompletion(file),true);
+      if(android&&kind==='word'&&!cloudWordUpload) text=[text,(await IntakeFiles.wordContent(file)).text].filter(Boolean).join('\n');
+      if(android&&kind==='word'&&cloudWordUpload) return InboxAssistant.extractSchedule({text,reference,weekStart},await wordCompletion(file),true);
       const image=kind==='image'?await imageForAssistant(file):undefined;
       return callAssistant('schedule',{text,image,reference,weekStart});
     }
@@ -1281,7 +1282,7 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
         if(mode==='text-file') {text=await file.text();mode='text';}
         if(mode==='word') {
           displayProgress(cloud?'夙烟正在读取 Word 文档…':'正在读取 Word 正文…');
-          if(cloud&&android) {
+          if(cloud&&android&&cloudWordUpload) {
             const groups=state.groups.map(({id,name})=>({id,name}));
             rows=(await InboxAssistant.extract({mode,reference,groups},await wordCompletion(file),true)).items;
           } else {
@@ -1855,6 +1856,7 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
     if(!apiHere)return;
     const request=android?nativeRequest('status'):fetch('/api/status').then(response=>response.json());
     request.catch(()=>({enabled:false})).then(status=>{
+      cloudWordUpload=Boolean(android&&status.wordUpload);
       const next=Boolean(status.enabled);
       if(cloudEnabled===next)return;
       cloudEnabled=next;
