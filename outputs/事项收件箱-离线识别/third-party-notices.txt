@@ -1,0 +1,31 @@
+Third-party components used by the offline import prototype
+
+Tesseract.js 5.1.1 (browser client and worker)
+https://github.com/naptha/tesseract.js/tree/v5.1.1
+License: LICENSE-tesseract-js.txt
+
+Tesseract.js-core 5.1.1 (browser LSTM WebAssembly build)
+https://github.com/naptha/tesseract.js-core
+License: LICENSE-tesseract-core.txt
+
+Chinese (simplified) and English Tesseract traineddata, bundled using the
+4.0.0_best_int data files from @tesseract.js-data 1.0.0 packages.
+https://github.com/tesseract-ocr/tessdata_best
+License: LICENSE-tessdata.txt
+
+SheetJS CE 0.20.3 (Excel XLSX parser)
+https://docs.sheetjs.com/docs/getting-started/license/
+License: LICENSE-sheetjs.txt
+
+ocr-data.js is a base64 container for the unmodified worker, core and model data.
+
+jsQR 1.4.0 — jsQR contributors. Apache License 2.0.
+https://github.com/cozmo/jsQR — see LICENSE-jsqr.txt in the app assets.
+
+QR Code Generator 1.4.4 — Copyright (c) 2009 Kazuhiko Arase. MIT License.
+https://github.com/kazuhikoarase/qrcode-generator — see LICENSE-qrcode-generator.txt.
+
+SchedR — MIT-licensed application referenced for the quick pickup flows and private session integration.
+https://github.com/Alansmaolt/SchedR/blob/main/LICENSE
+SchedR attributes the underlying express module to njpemo/MaShangQu-APP (MIT).
+https://github.com/njpemo/MaShangQu-APP

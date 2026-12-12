@@ -1,0 +1,17 @@
+.build/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+*.dpapi
+private/
+release/*.apk
+.env*
+local.properties
+__pycache__/
+*.pyc
+outputs/*-evidence/
+*.log
