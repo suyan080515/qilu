@@ -1,8 +1,15 @@
-# 栖麓（Qilu）v1.0.1
+# 栖麓（Qilu）v1.0.2
 
 栖麓是一款面向高校学生的本地优先（Local-First）Android 校园效率应用，首发适配湖南师范大学。界面采用「岳麓松绿」配色，日常事项、课表和账本可以离线使用。无广告，无需注册栖麓账号。核心记录保存在本机，应用没有自建云端同步服务。
 
 **首次使用**　先新建一条有提醒的事项，再导入课表并核对学期起始日。需要实时查询时，到「我的」登录相应平台。夙烟默认离线，离线功能无需 API Key。
+
+## v1.0.2 更新
+
+- **学习进度**　点「识图导入」拍照、选图或粘贴任务清单。双栏内容按行从左到右拆开，确认分类、任务和周期后再保存。已有分类也可用「识图添加」，重复项会跳过。联网识图会发送所选图片，可取消勾选使用本机 OCR。联网失败会自动回到本机识别。
+- **U净洗衣**　支持新款碰一下机身码和旧款二维码。拍照、选图或粘贴机身链接均可收藏，未登录时也能尝试打开支付宝小程序。登录 U净后可刷新设备状态。
+- **记账**　在「我的 → 记账自定义分类管理」切换支出和收入，查看内置分类，添加或移除自定义标签。
+- **检查更新**　Android 版在「我的 → 检查更新」查看版本和更新说明。首次进入该页会联网查询，优先访问 Gitee，线路不可用时尝试 CDN、加速镜像和 GitHub。点击「下载并安装」后可查看进度，系统安装器会请求确认。若系统要求授权，请允许栖麓安装应用更新，返回页面点「安装」。
 
 ## 功能指南
 
@@ -52,7 +59,7 @@
 | 混合界面 | 系统 WebView、HTTPS 本地资源白名单、AndroidInbox JSBridge、PortalBar 原生顶栏、AppWidgetProvider、AlarmManager。 |
 | 前端 | 无框架 JavaScript（使用 ES2020 等现代语法）、HTML 和 CSS。Tesseract.js 与内嵌中英文 OCR 数据、SheetJS、DOCX 解析、jsQR 识别和 qrcode.js 生成。 |
 | 联网扩展 | 默认离线。「夙烟 → 联网设置」可选 DeepSeek 官方接口或湖南师大开物接口，均使用兼容 OpenAI 的 Chat Completions 格式。Android 加密保存用户自行申请的凭据。桌面 Node 服务和 Android 原生连接共用 assistant-core.js 中的解析与校验逻辑。 |
-| 验证 | Node 内置 node:test 共 200 项，Java 测试 20 类，Python + Playwright 四宽度 Chrome 布局与主题色审计，APK 签名、资源、DEX 和隐私核验。 |
+| 验证 | Node 内置 node:test 共 207 项，Java 测试 21 类，Python + Playwright 四宽度 Chrome 布局与主题色审计，APK 签名、资源、DEX 和隐私核验。 |
 
 ## 工作原理
 
@@ -89,6 +96,7 @@ outputs/
   事项收件箱-交互原型.html    两端共用的应用入口
   事项收件箱-助手服务.mjs     桌面预览和可选代理
   事项收件箱-离线识别/       前端模块、模型、图标与依赖许可
+version.json             更新清单，记录正式包的大小、SHA-256、更新说明和下载地址
 release/                 本地发布包存放位置，Git 忽略 APK
 ~~~
 
@@ -99,7 +107,9 @@ release/                 本地发布包存放位置，Git 忽略 APK
 
 ### 安装
 
-在仓库的 Releases 页面选择已发布版本，下载 `栖麓v1.0.1.apk`。若尚未发布，可按下方步骤自行构建。Android 8.0 及以上可安装。核对发布说明中的 SHA-256 后，按系统提示授权安装。覆盖安装需要相同包名、兼容版本号和相同签名。自行构建的应用通常使用不同证书，请先备份数据。
+在仓库的 Releases 页面选择已发布版本，下载对应 APK。v1.0.2 更新清单约定的附件名为 `v1.0.2.apk`。若尚未发布，可按下方步骤自行构建。Android 8.0 及以上可安装。核对发布说明中的 SHA-256 后，按系统提示授权安装。覆盖安装需要相同包名、兼容版本号和相同签名。自行构建的应用通常使用不同证书，请先备份数据。
+
+应用内下载会检查文件类型和大小，并在更新清单或发行接口提供 SHA-256 时逐字节校验摘要。Android 安装前还会检查包名、版本和签名。下载失败可以重新检查或打开备用发行页。浏览器下载的文件需自行核对摘要。发布者应先核对根目录 `version.json` 中的大小、哈希和附件 URL，再上传同一份 APK。更新清单不随 APK 打包。
 
 ### 桌面预览
 
@@ -120,7 +130,7 @@ node --test android-inbox/test/*.cjs
 powershell -NoProfile -ExecutionPolicy Bypass -File android-inbox/build.ps1 -ProjectSdk $env:ANDROID_SDK_ROOT
 ~~~
 
-成功后在 outputs 中得到 `栖麓v1.0.1.apk` 和同内容的 `事项收件箱-Android测试版.apk`。首次构建自动生成本地测试签名，默认保存在 android-inbox/.build，也可用 `-SigningDirectory` 指定外部目录。脚本使用公开的测试口令。自行发行时应单独管理签名和口令，禁止公开签名文件。
+成功后在 outputs 中得到 `栖麓v1.0.2.apk` 和同内容的 `事项收件箱-Android测试版.apk`。首次构建自动生成本地测试签名，默认保存在 android-inbox/.build，也可用 `-SigningDirectory` 指定外部目录。脚本使用公开的测试口令。自行发行时应单独管理签名和口令，禁止公开签名文件。
 
 ### 回归验证
 
@@ -128,14 +138,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File android-inbox/build.ps1 -Pro
 
 ~~~powershell
 python -m pip install playwright
-python android-inbox/test/qilu-v101-chrome.py
+python android-inbox/test/qilu-v102-chrome.py
 ~~~
 
-审计在 320、390、768、1440 px 下运行，结果写入 outputs/qilu-v101-evidence。旧版本脚本用于留存当时的回归场景。发布连续性检查还需要 SDK Platform Tools、原版 v1.0.0 APK 和同证书签名的两个新版输出。将旧包按原名 `栖麓v1.0.apk` 放入 outputs，将同一新版包复制到 release 并清除该目录的旧包，确保工作树无签名文件（可用外部签名目录），再运行以下命令。自行生成的新签名无法通过这一项。
+审计在 320、390、768、1440 px 下运行，结果写入 outputs/qilu-v102-evidence。旧版本脚本用于留存当时的回归场景。发布连续性检查还需要 SDK Platform Tools、原版 v1.0.0、v1.0.1 APK 和同证书签名的两个新版输出。将旧包按原名 `栖麓v1.0.apk` 和 `栖麓v1.0.1.apk` 放入 outputs，将同一新版包复制到 release 并清除该目录的旧包，确保工作树无签名文件（可用外部签名目录），再运行以下命令。自行生成的新签名无法通过这一项。
 
 ~~~powershell
 $env:QILU_SDK=$env:ANDROID_SDK_ROOT
-python android-inbox/test/verify-qilu-v101-apk.py
+python android-inbox/test/verify-qilu-v102-apk.py
 ~~~
 
 ### 适配其他高校

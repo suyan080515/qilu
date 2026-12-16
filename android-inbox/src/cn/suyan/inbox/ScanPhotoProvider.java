@@ -21,7 +21,8 @@ public final class ScanPhotoProvider extends ContentProvider {
 
     static File photo(Context context,Uri uri) {
         String name=uri.getLastPathSegment();
-        if(uri.getPathSegments().size()!=1||name==null||!name.matches("[a-f0-9-]{36}\\.jpg"))
+        if(!"content".equals(uri.getScheme())||!(context.getPackageName()+".photo").equals(uri.getAuthority())
+            ||uri.getPathSegments().size()!=1||name==null||!name.matches("[a-f0-9-]{36}\\.jpg"))
             throw new IllegalArgumentException("Invalid scan photo");
         File folder=new File(context.getCacheDir(),"scan-photos");
         folder.mkdirs();

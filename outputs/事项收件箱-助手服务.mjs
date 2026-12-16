@@ -5,7 +5,7 @@ import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
-const { RequestError, extractParcels, extract, extractSchedule, consolidateSchedule, assistant } = assistantCore;
+const { RequestError, extractStudy, extractParcels, extract, extractSchedule, consolidateSchedule, assistant } = assistantCore;
 const HTML = '事项收件箱-交互原型.html';
 const ASSETS = '事项收件箱-离线识别/';
 const fileTypes = new Map([
@@ -82,11 +82,11 @@ export function createAssistantServer({key,fetchImpl=globalThis.fetch}={}) {
       if (!/^127\.0\.0\.1:\d+$/.test(req.headers.host||'')) throw new RequestError(403,'仅限本机使用。');
       const pathname=decodeURIComponent(new URL(req.url,origin(req)).pathname).slice(1);
       if (pathname==='api/status' && req.method==='GET') return send(res,200,{enabled:Boolean(key),service:'deadline-inbox'});
-      if (pathname==='api/parcels' || pathname==='api/schedule-consolidate' || pathname==='api/extract' || pathname==='api/schedule' || pathname==='api/chat') {
+      if (pathname==='api/study' || pathname==='api/parcels' || pathname==='api/schedule-consolidate' || pathname==='api/extract' || pathname==='api/schedule' || pathname==='api/chat') {
         if(req.method!=='POST') throw new RequestError(405,'请使用 POST。');
         if(req.headers.origin && req.headers.origin!==origin(req) || req.headers['sec-fetch-site']==='cross-site') throw new RequestError(403,'仅接受本机原型页面的请求。');
         const input=await readJson(req);
-        const handle=pathname==='api/parcels'?extractParcels:pathname==='api/schedule-consolidate'?consolidateSchedule:pathname==='api/extract'?extract:pathname==='api/schedule'?extractSchedule:assistant;
+        const handle=pathname==='api/study'?extractStudy:pathname==='api/parcels'?extractParcels:pathname==='api/schedule-consolidate'?consolidateSchedule:pathname==='api/extract'?extract:pathname==='api/schedule'?extractSchedule:assistant;
         // Leave time for the loopback response before the browser's 120 s deadline.
         const result=handle===consolidateSchedule?await handle(input,requestModel,119000):await handle(input,requestModel);
         return send(res,200,result);

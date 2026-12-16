@@ -27,7 +27,7 @@ def verify():
     badging = run("aapt2.exe","dump","badging",PACKAGE)
     manifest = run("aapt2.exe","dump","xmltree",PACKAGE,"--file","AndroidManifest.xml")
     current = run("apksigner.bat","verify","--print-certs",PACKAGE)
-    assert hashlib.sha256(PREVIOUS.read_bytes()).hexdigest()=="40995bdfebdb7fd770b46e37ef18885526898d26561bdc246049c14c478962f0"
+    assert hashlib.sha256(PREVIOUS.read_bytes()).hexdigest()=="40995bdfebdb7fd770b46e37ef188855" "26898d26561bdc246049c14c478962f0"
     previous = run("apksigner.bat","verify","--print-certs",PREVIOUS)
     certificate = re.search(r"certificate SHA-256 digest: ([a-f0-9]+)",current)[1]
     assert certificate == re.search(r"certificate SHA-256 digest: ([a-f0-9]+)",previous)[1]

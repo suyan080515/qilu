@@ -553,6 +553,7 @@
   }
 
   const api={interpret,summarize,validateEntry,mount,parseAmount,normalizeCategories,changeCategory,findCategory,
+    defaultCategories:type=>[...categories[type]],
     categoryFor:(value,type)=>findCategory(value,type)||defaultCategory(type)};
   if(typeof module==='object'&&module.exports) module.exports=api;
   else globalThis.InboxLedger=api;

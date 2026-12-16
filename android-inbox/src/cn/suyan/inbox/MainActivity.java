@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private AssistantConnection assistant;
     private UJingClient laundry;
+    private AppUpdater updater;
     private final HunnuClient schoolClient=new HunnuClient();
     private final Handler locationTimer=new Handler(Looper.getMainLooper());
     private LocationListener laundryLocation;
@@ -68,6 +69,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         assistant=new AssistantConnection(this);
         laundry=new UJingClient(this);
+        updater=AppUpdater.get(this);
         waitingIntent=getIntent();
         exactPreviouslyAllowed=AlarmScheduler.allowed(this);
         AlarmRing.channels(this);
@@ -77,7 +79,9 @@ public final class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -111,8 +115,8 @@ public final class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
                 if(chooser!=null)chooser.onReceiveValue(null);
+                clearScanPhoto(false);
                 chooser=callback;
-                cameraOutput=null;
                 Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
                 String[] accepted=params.getAcceptTypes();
                 String types=String.join(",", accepted).toLowerCase(Locale.ROOT);
@@ -138,16 +142,35 @@ public final class MainActivity extends Activity {
                     Intent camera=new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
                         .putExtra(android.provider.MediaStore.EXTRA_OUTPUT,cameraOutput)
                         .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    camera.setClipData(android.content.ClipData.newRawUri("洗衣机二维码照片",cameraOutput));
+                    camera.setClipData(android.content.ClipData.newRawUri("拍摄照片",cameraOutput));
+                    for(android.content.pm.ResolveInfo resolveInfo:getPackageManager().queryIntentActivities(camera,0)) {
+                        if(resolveInfo.activityInfo==null)continue;
+                        try {
+                            grantUriPermission(resolveInfo.activityInfo.packageName,cameraOutput,
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch(SecurityException ignored) { /* The chooser can still forward its grant. */ }
+                    }
                     choice=Intent.createChooser(picker,"拍照或从相册选图")
                         .putExtra(Intent.EXTRA_INITIAL_INTENTS,new Intent[]{camera});
                 }
                 try {startActivityForResult(choice,PICK);return true;}
-                catch(ActivityNotFoundException failure){chooser.onReceiveValue(null);chooser=null;return false;}
+                catch(ActivityNotFoundException | SecurityException failure){
+                    clearScanPhoto(true);
+                    chooser.onReceiveValue(null);
+                    chooser=null;
+                    return true;
+                }
             }
         });
         setContentView(web);
         web.loadUrl(WEB);
+    }
+
+    private void clearScanPhoto(boolean deleteFile) {
+        if(cameraOutput==null)return;
+        revokeUriPermission(cameraOutput,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if(deleteFile)ScanPhotoProvider.photo(this,cameraOutput).delete();
+        cameraOutput=null;
     }
 
     private boolean locationAllowed() {
@@ -330,10 +353,27 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request==PICK&&chooser!=null){
             Uri[] selection=WebChromeClient.FileChooserParams.parseResult(result,data);
-            if(result==RESULT_OK&&cameraOutput!=null
-                &&ScanPhotoProvider.photo(this,cameraOutput).length()>0)selection=new Uri[]{cameraOutput};
-            if(cameraOutput!=null) revokeUriPermission(cameraOutput,Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            cameraOutput=null;
+            if(result==RESULT_OK&&cameraOutput!=null) {
+                File photo=ScanPhotoProvider.photo(this,cameraOutput);
+                if(photo.length()==0 && data!=null && data.getExtras()!=null
+                    && data.getExtras().get("data") instanceof android.graphics.Bitmap) {
+                    android.graphics.Bitmap bitmap=(android.graphics.Bitmap)data.getExtras().get("data");
+                    try(FileOutputStream output=new FileOutputStream(photo)) {
+                        if(!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,92,output))throw new IOException();
+                    } catch(IOException | RuntimeException failure) {photo.delete();}
+                }
+                if(photo.length()>0)selection=new Uri[]{cameraOutput};
+            }
+            // Chromium opens the stream asynchronously after onReceiveValue.
+            if(cameraOutput!=null)revokeUriPermission(cameraOutput,Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if(selection!=null)for(Uri selected:selection) {
+                if(selected==null||!"content".equals(selected.getScheme())
+                    ||(getPackageName()+".update").equals(selected.getAuthority())
+                    ||((getPackageName()+".photo").equals(selected.getAuthority())&&!selected.equals(cameraOutput))) {
+                    selection=null;
+                    break;
+                }
+            }
             chooser.onReceiveValue(selection);
             chooser=null;
         }
@@ -391,6 +431,7 @@ public final class MainActivity extends Activity {
         if(manager!=null&&laundryLocation!=null) manager.removeUpdates(laundryLocation);
         laundryLocation=null;
         if(chooser!=null)chooser.onReceiveValue(null);
+        clearScanPhoto(true);
         workers.shutdownNow();
         alarmWorker.shutdown();
         if(web!=null){web.removeJavascriptInterface("AndroidInbox");web.destroy();web=null;}
@@ -688,13 +729,7 @@ public final class MainActivity extends Activity {
                 if("alipay".equals(target)) {
                     String app="com.eg.android.AlipayGphone";
                     String launch="alipays://platformapi/startapp?";
-                    if(UJingClient.validWasherQr(qrUrl)) {
-                        try {
-                            String encoded=java.net.URLEncoder.encode(qrUrl,"UTF-8");
-                            if(openApp(app,launch+"saId=10000007&qrcode="+encoded)
-                                ||openApp(app,launch+"appId=10000007&qrcode="+encoded))return;
-                        }catch(java.io.UnsupportedEncodingException impossible){throw new AssertionError(impossible);}
-                    }
+                    for(String url:UJingClient.alipayLaunchUrls(qrUrl))if(openApp(app,url))return;
                     if(openApp(app,launch+"saId=10000007")||openApp(app,null))return;
                     notice("未安装支付宝，请安装后扫码洗衣。");
                 }else if("ujing".equals(target)){
@@ -715,10 +750,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void exitUi(){runOnUiThread(()->moveTaskToBack(true));}
         @JavascriptInterface public void request(String id,String route,String body){
             boolean word="word".equals(route);
+            boolean updating=AppUpdater.handles(route);
             boolean ujing=UJingClient.handles(route);
             boolean school=HunnuClient.handles(route);
             boolean express=ExpressClient.handles(route);
-            if((!ujing&&!school&&!express&&!Arrays.asList("status","completion","word").contains(route))||id==null||id.length()>60||body==null||body.length()>(word?16_800_000:8_000_000)||workers.isShutdown())return;
+            if((!updating&&!ujing&&!school&&!express&&!Arrays.asList("status","completion","word").contains(route))||id==null||id.length()>60||body==null||body.length()>(word?16_800_000:8_000_000)||workers.isShutdown())return;
             if("express_logout".equals(route)){
                 runOnUiThread(()->{
                     try{
@@ -736,7 +772,10 @@ public final class MainActivity extends Activity {
                 int status=200;
                 String json;
                 try{
-                    if(express) {
+                    if(updating) {
+                        if(body.length()>2048)throw new IllegalArgumentException();
+                        json=updater.request(route,new JSONObject(body)).toString();
+                    }else if(express) {
                         if(body.length()>2048)throw new IllegalArgumentException();
                         json=new ExpressClient(MainActivity.this).request(route,new JSONObject(body)).toString();
                     }else if(school) {
@@ -765,7 +804,7 @@ public final class MainActivity extends Activity {
                     }
                 }catch(Exception failure){
                     status=502;
-                    String message=failure instanceof AssistantConnection.Failure||failure instanceof UJingClient.Failure||failure instanceof ExpressClient.Failure?failure.getMessage() :express?"快递平台暂不可用，请重新连接或打开原 App。":school?"暂时无法查询校园实时数据，请稍后重试。":ujing?"暂时无法连接 U净，请稍后重试。":"夙烟暂时无法处理这次请求。";
+                    String message=failure instanceof AssistantConnection.Failure||failure instanceof UJingClient.Failure||failure instanceof ExpressClient.Failure||failure instanceof AppUpdater.Failure?failure.getMessage() :updating?"更新服务暂不可用，请稍后重试。":express?"快递平台暂不可用，请重新连接或打开原 App。":school?"暂时无法查询校园实时数据，请稍后重试。":ujing?"暂时无法连接 U净，请稍后重试。":"夙烟暂时无法处理这次请求。";
                     json="{\"error\":"+quote(message)+"}";
                 }
                 finishNativeRequest(id,status,json);

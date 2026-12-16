@@ -59,7 +59,7 @@ public final class QiluV0113Test {
             public void expire(String url,String header){check(!header.contains("jd.")&&!header.contains("taobao")&&!header.contains("hunnu"));}
         });
         String xml=new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(System.getProperty("qilu.project"),"AndroidManifest.xml")),"UTF-8");
-        check(xml.contains("versionCode=\"36\"")&&xml.contains("versionName=\"1.0.1\""));
+        check(xml.contains("versionCode=\"37\"")&&xml.contains("versionName=\"1.0.2\""));
         ExpressAuthPortal.OrderBatch batch=ExpressAuthPortal.OrderBatch.open(null);
         check(!batch.add("  ")&&batch.add("first")&&!batch.add(" first "));
         check(ExpressAuthPortal.OrderBatch.open(batch.token)==batch);

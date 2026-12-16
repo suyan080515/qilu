@@ -1,0 +1,18 @@
+{
+  "versionCode": 37,
+  "versionName": "1.0.2",
+  "publishedAt": "2026-12-16",
+  "apkName": "v1.0.2.apk",
+  "apkSize": 8680087,
+  "sha256": "795737548f7d76d77a6d4245d1b6d2cd564abdcdc3a5307f84a273c2c67b8eff",
+  "notes": [
+    "修复 U净新款碰一下（ucqrc）机身码与真机拍照选图识别，支持免登录保存二维码直达支付宝",
+    "学习进度新增识图导入，支持双栏背诵任务与学习清单自动拆解核对",
+    "重构记账自定义分类管理弹窗排版与收支分段交互",
+    "「我的」新增检查更新，优先读取 Gitee 版本清单，支持多线路回退、安装包校验和覆盖升级"
+  ],
+  "giteeRepo": "serenitysuyan515/qilu",
+  "directUrls": [],
+  "releaseUrl": "https://github.com/suyan080515/qilu/releases/tag/v1.0.2",
+  "apkUrl": "https://github.com/suyan080515/qilu/releases/download/v1.0.2/v1.0.2.apk"
+}

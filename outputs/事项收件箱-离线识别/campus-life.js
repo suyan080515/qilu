@@ -203,8 +203,8 @@
         &&(url.hostname==='q.ujing.com.cn'||url.hostname==='ujing.online'||url.hostname.endsWith('.ujing.online'))?url.href:'';
     }catch{return '';}
   }
-  async function decodeWasherPhoto(file) {
-    if(!file?.size||file.size>25*1024*1024)throw Error('请选择 25 MB 以内的二维码图片。');
+  async function decodeWasherPhoto(file,cancelled=()=>false) {
+    if(!(file?.size>0)||file.size>25*1024*1024)throw Error('请选择 25 MB 以内的二维码图片。');
     const header=new DataView(await file.slice(0,262144).arrayBuffer());
     let width=0,height=0;
     if(header.byteLength>=30){
@@ -232,32 +232,61 @@
         }
       }
     }
-    if(!width||!height||width*height>100_000_000)throw Error('请使用常见格式、像素尺寸适中的二维码图片。');
-    const scale=Math.min(1,2300/Math.max(width,height));
-    const options={resizeQuality:'high',...(scale<1?(width>=height?{resizeWidth:2300}:{resizeHeight:2300}):{})};
-    const image=await createImageBitmap(file,options);
+    const tooLarge=()=>Error('图片超过 1 亿像素，请先裁剪机身二维码。');
+    if(width*height>100_000_000)throw tooLarge();
+    let image;
+    try {image=await createImageBitmap(file);}
+    catch {throw Error('照片无法读取，请改用相册截图，或输入贴纸上的设备码。');}
     try {
+      const {width:w,height:h}=image;
+      if(w*h>100_000_000)throw tooLarge();
+      if(typeof globalThis.BarcodeDetector==='function')try {
+        const codes=await new globalThis.BarcodeDetector({formats:['qr_code']}).detect(image);
+        const address=codes.map(row=>washerQr(row.rawValue)).find(Boolean);
+        if(address)return address;
+      } catch { /* Unsupported formats and WebViews use the bundled decoder. */ }
       const canvas=document.createElement('canvas');
       const ctx=canvas.getContext('2d',{willReadFrequently:true});
-      const cropEdge=Math.min(image.width,image.height);
-      const crops=[[0,0,image.width,image.height],[(image.width-cropEdge)/2,(image.height-cropEdge)/2,cropEdge,cropEdge]];
-      for(const [x,y,width,height] of crops)for(const limit of [960,1500,2300]) {
+      const edge=Math.min(w,h);
+      const crops=[[0,0,w,h],[(w-edge)/2,(h-edge)/2,edge,edge],
+        [.3*w,.3*h,.7*w,.7*h],[0,.3*h,w,.7*h],[0,.3*h,.7*w,.7*h]];
+      const tried=new Set();
+      for(const limit of [960,1500,2300])for(const [x,y,width,height] of crops){
         const scale=Math.min(1,limit/Math.max(width,height));
+        const key=[x,y,width,height,scale].join('/');
+        if(tried.has(key))continue;
+        tried.add(key);
         canvas.width=Math.max(1,Math.round(width*scale));
         canvas.height=Math.max(1,Math.round(height*scale));
-        ctx.filter=limit===960?'none':'grayscale(1) contrast(1.35)';
-        ctx.drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
-        const result=globalThis.jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
-        const address=washerQr(result?.data);
-        if(address)return address;
-        await new Promise(resolve=>setTimeout(resolve,0));
+        for(const filter of ['none','grayscale(1) contrast(1.4)','grayscale(1) contrast(1.9)']){
+          if(cancelled())return '';
+          ctx.filter=filter;
+          ctx.drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
+          const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+          const result=globalThis.jsQR(pixels.data,canvas.width,canvas.height);
+          const address=washerQr(result?.data);
+          if(address)return address;
+          await new Promise(resolve=>setTimeout(resolve,0));
+          if(!('filter' in CanvasRenderingContext2D.prototype))break;
+        }
       }
       throw Error('未识别到 U净机身二维码，请靠近贴纸重拍，或手动输入设备码。');
     } finally {image.close();}
   }
   function washerCode(value) {
     const raw=clean(value);
-    return washerQr(raw)||(/^[A-Za-z0-9_-]{1,80}$/.test(raw)?'http://q.ujing.com.cn/6d/index.html?cd='+encodeURIComponent(raw):'');
+    return washerQr(raw)||(/^[A-Za-z0-9_-]{1,80}$/.test(raw)?'https://q.ujing.com.cn/ucqrc/index.html?cd='+encodeURIComponent(raw):'');
+  }
+  function scannedMachine(qrOrCode,label,detail={},previous) {
+    const qrUrl=washerCode(qrOrCode);
+    if(!qrUrl)throw Error('请输入 U净二维码链接或有效设备码。');
+    if(previous?.deviceId&&detail.deviceId&&detail.deviceId!==previous.deviceId)
+      throw Error('识别到的是另一台机器。请扫描当前机器的机身二维码。');
+    const code=new URL(qrUrl).searchParams.get('cd')||'';
+    const name=clean(label)||detail.deviceName||previous?.name||(code?'洗衣机 '+code.slice(-4):'常用洗衣机');
+    const checked=detail.deviceStatus||detail.reason||typeof detail.createOrderEnabled==='boolean';
+    return {...previous,...detail,id:previous?.id,deviceId:detail.deviceId||previous?.deviceId||'',
+      name,qrUrl,label:clean(label)||previous?.label||'',...(checked?checkedMachine(detail):{})};
   }
   function mergeMachines(existing,incoming) {
     const rows=[];
@@ -330,7 +359,8 @@
     if(/^(?:https?:)?\/\//i.test(input)) {
       let url;
       try {url=new URL(input.startsWith('//')?'https:'+input:input);} catch {return null;}
-      for(const key of ['cd','deviceId','storeId']) {
+      if(!washerQr(url.href))return null;
+      for(const key of ['storeId','deviceId','cd']) {
         const value=url.searchParams.get(key);
         if(value&&/^[A-Za-z0-9_-]{1,80}$/.test(value))return {kind:key,value};
       }
@@ -363,7 +393,7 @@
   const icon=name=>'<svg class="life-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+iconPaths[name]+'</svg>';
 
 
-  function mount({openConfirm,school,mine,getState,save,show,current,clockDay,notify,native,request,portal,readImage,cloudAvailable,extractParcels,newId,nextClasses,reminder,markUrl,saveVenue}) {
+  function mount({openConfirm,school,mine,updatePanel,getState,save,show,current,clockDay,notify,native,request,portal,readImage,cloudAvailable,extractParcels,newId,nextClasses,reminder,markUrl,saveVenue}) {
     const dialog=document.createElement('dialog');
     dialog.className='ledger-dialog life-dialog';
     dialog.setAttribute('aria-labelledby','life-dialog-title');
@@ -574,6 +604,16 @@
       patch({ujingMachines:mergeMachines(model().ujingMachines||[],rows)});
       rerender();
     }
+    function scanBusy(form,message='') {
+      const busy=Boolean(message);
+      form.querySelector('[data-scan-status]').textContent=message;
+      form.querySelector('.washer-photo-label').setAttribute('aria-busy',String(busy));
+      form.elements.photo.disabled=busy;
+      form.elements.qrUrl.readOnly=busy;
+      form.elements.label.readOnly=busy;
+      form.querySelector('[type=submit]').disabled=busy;
+      if(busy)form.querySelector('[data-life-error]').textContent='';
+    }
     function requireWasherLogin() {
       if(!native||!status.connected)throw Error('请先在 Android 的「我的」连接 U净账号。');
     }
@@ -614,7 +654,13 @@
             const currentRow=model().ujingMachines.find(item=>item.id===row.id);
             if(!currentRow||currentRow.qrUrl!==row.qrUrl||currentRow.deviceId!==row.deviceId)continue;
             if(row.deviceId&&detail.deviceId&&row.deviceId!==detail.deviceId)throw Error('设备编号已变化。');
-            saveMachines([{...currentRow,deviceId:detail.deviceId||row.deviceId,...checkedMachine(detail)}]);
+            if(!detail.deviceStatus&&!detail.reason&&typeof detail.createOrderEnabled!=='boolean'){
+              failures++;
+              continue;
+            }
+            saveMachines([{...currentRow,deviceId:detail.deviceId||row.deviceId,
+              storeId:detail.storeId||row.storeId,storeName:detail.storeName||row.storeName,
+              deviceNo:detail.deviceNo||row.deviceNo,...checkedMachine(detail)}]);
           }catch{failures++;}
         }
         if(!silent&&session===accountRevision)notify(failures?'部分 U净状态未能更新，请稍后重试。':onlyId?'已更新机器状态。':'已更新运行订单和收藏设备。');
@@ -679,6 +725,97 @@
         '<p class="life-sub">在校方系统确认场次，返回后登记到场提醒。</p>'
         +dataActions(buttons('venue-portal','一键打开湖师大场馆预约','primary'),buttons('venue-add','登记我的场馆预约')));
     }
+    let update={currentName:'1.0.2'}, updateTimer,updateSession=0,updateHint='',updateError='';
+    let checking=false,installing=false,autoInstall=false;
+    const activeDownload=()=>['downloading','verifying'].includes(update.phase);
+    const megabytes=bytes=>bytes>=0?(bytes/1048576).toFixed(1)+' MB':'未知大小';
+    function leaveUpdate(){
+      updateSession++;
+      clearTimeout(updateTimer);
+      autoInstall=checking=installing=false;
+      updateHint=updateError='';
+    }
+    function drawUpdate(){
+      if(current()!=='update')return;
+      const {latest,available,phase,mirror}=update;
+      const busy=activeDownload(),ready=phase==='ready', waiting=checking||update.checking;
+      const version=latest?'v'+esc(latest.versionName):'尚未检查';
+      const error=waiting?'':updateError||update.error;
+      const percent=Math.min(100,Math.max(0,Math.round(update.percent||0)));
+      const value=(key,text)=>'<div><dt>'+key+'</dt><dd>'+text+'</dd></div>';
+      const title=waiting?'正在检查…':phase==='error'&&error?'更新未完成':busy?(phase==='verifying'?'正在校验安装包':'正在下载更新'):ready?'安装包已就绪'
+        :available?'发现新版本 '+version:error?'检查失败':latest?'已是最新':native?'检查更新':'请在 Android 客户端检查更新';
+      const copy=available?(latest.apkSize?megabytes(latest.apkSize)+' · ':'')+esc(latest.source)
+        :latest&&!error?'暂无更高版本 · '+esc(latest.source):'';
+      const notes=available&&latest.notes?.length?'<ul>'+latest.notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>':'';
+      const progress=busy?'<div class="update-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+percent+'">'
+        +'<span style="width:'+percent+'%"></span></div><div class="update-line"><b>'+percent+'%</b><span>'
+        +megabytes(update.downloadedBytes||0)+' / '+megabytes(update.totalBytes||-1)+'</span></div><p>'+esc(mirror||'正在连接下载线路')+'</p>':'';
+      const retryCheck=!available&&!latest;
+      const disabled=!native||(!available&&!retryCheck)||busy||waiting||installing;
+      const label=waiting?'正在检查…':busy?phase==='verifying'?'校验中…':'下载中 '+percent+'%':installing?'正在准备安装…'
+        :ready?'安装':available?'下载并安装':latest?'已是最新':'检查更新';
+      const link=(key,label)=>buttons('update-link',label,'plain','data-target="'+key+'"');
+      updatePanel.innerHTML='<header class="update-heading">'+buttons('go','<span aria-hidden="true">‹</span> 检查更新','plain','data-target="mine" aria-label="返回我的"')+'</header>'
+        +'<dl class="panel update-meta-card">'+value('当前版本','v'+esc(update.currentName))+value('最新版本',waiting?'正在检查…':version)
+        +value('上次检查',esc(update.lastCheckedAt||'—'))+'</dl>'
+        +'<section class="panel update-status-card"><h2 role="status">'+title+'</h2>'+(copy?'<p>'+copy+'</p>':'')+progress+notes
+        +(available?'<p class="update-integrity">'+(latest.sha256?(ready?'已通过 SHA-256 完整性校验':'安装前校验 SHA-256'):'安装前核对应用签名')+' · 覆盖安装保留全部本机数据</p>':'')
+        +(updateHint?'<p class="update-hint">'+esc(updateHint)+'</p>':'')+(error?'<p class="field-error" role="alert">'+esc(error)+'</p>':'')+'</section>'
+        +'<div class="update-actions">'+buttons('update-main',label,'primary',disabled?'disabled':'')
+        +buttons('update-check','重新检查','plain',!native||busy||waiting||installing?'disabled':'')
+        +(available?'<div class="update-links">'+(latest.giteeApkUrl?link('gitee','Gitee 发行页')+' · ':'')
+          +link('fast','国内加速下载')+' · '+link('github','GitHub 发行页')+'</div>':'')+'</div>';
+    }
+
+    async function installUpdate(session){
+      if(installing||session!==updateSession||current()!=='update')return;
+      autoInstall=false;
+      installing=true;
+      updateError=updateHint='';
+      drawUpdate();
+      try {
+        const result=await request('update_install');
+        if(session!==updateSession)return;
+        if(result.phase==='error')update=result;
+        else updateHint=result.needsPermission?result.message:'已打开系统安装器，请按提示完成安装。';
+      } catch(error) {if(session===updateSession)updateError=error.message;}
+      finally {if(session===updateSession){installing=false;drawUpdate();}}
+    }
+
+    async function refreshUpdate(route='update_status',first=false){
+      if(!native)return;
+      const session=updateSession;
+      clearTimeout(updateTimer);
+      checking=route==='update_check';
+      updateError=updateHint='';
+      if(route==='update_download'){
+        autoInstall=true;
+        update={...update,phase:'downloading',percent:0,downloadedBytes:0,totalBytes:update.latest?.apkSize||0,error:''};
+      }
+      drawUpdate();
+      try {
+        const result=await request(route);
+        if(session!==updateSession)return;
+        if(!result?.currentName)throw Error('请在支持应用更新的 Android 客户端中重试。');
+        update=result;
+        checking=false;
+        if(current()==='mine'){mine.innerHTML=profile();return;}
+        const age=Date.now()-Number(update.checkedAtMs||0);
+        if(first&&!update.checking&&!activeDownload()&&update.phase!=='ready'
+          &&(!update.latest||age<0||age>=60000))return refreshUpdate('update_check');
+        if(activeDownload()||update.checking)updateTimer=setTimeout(()=>refreshUpdate(),400);
+        else if(update.phase==='ready'&&autoInstall)return installUpdate(session);
+        else autoInstall=false;
+      } catch(error) {
+        if(session!==updateSession)return;
+        autoInstall=checking=false;
+        updateError=error.message;
+        if(activeDownload()||update.checking)update={...update,phase:'error',checking:false};
+      }
+      drawUpdate();
+    }
+
     function profile() {
       const portalOn=Boolean(native?.academicSignedIn());
       const widget=native?.todayWidgetInstalled(), alarm=native?.alarmPermission();
@@ -701,7 +838,9 @@
         +section('账号与服务同步',services)+section('通用与数据',
           menu('data-life="manage-categories"','记账自定义分类管理')+menu('data-action="widget-entry"','桌面小组件',native?(widget?'已添加':'未添加'):'Android')
           +menu('data-life="settings"','提醒与悬浮权限',native?(alarm?'精确闹钟已授权':'精确闹钟待授权'):'Android')
-          +menu('data-action="local-backup"','本地备份与恢复'));
+          +menu('data-action="local-backup"','本地备份与恢复')
+          +menu('data-life="go" data-target="update"','检查更新',update.available
+            ?'<b class="life-badge">有新版本 v'+esc(update.latest.versionName)+'</b>':'v'+esc(update.currentName)));
     }
 
     function render(page,entering=false) {
@@ -715,7 +854,8 @@
       if(page==='ujing') panel(page).innerHTML=laundry();
       if(page==='electricity') panel(page).innerHTML=electricity();
       if(page==='venues') panel(page).innerHTML=venues();
-      if(page==='mine') mine.innerHTML=profile();
+      if(page==='mine'){mine.innerHTML=profile();if(entering)void refreshUpdate();}
+      if(page==='update'){drawUpdate();if(entering)void refreshUpdate('update_status',true);}
     }
 
     function form(name,title,body,label='保存') {
@@ -727,11 +867,37 @@
     const options=(items)=>items.map(item=>'<option>'+esc(item)+'</option>').join('');
     const select=(name,label,items)=>'<label class="field">'+label+'<select class="input" name="'+name+'">'+options(items)+'</select></label>';
     const imageField='<label class="field">导入截图（可选）<input class="input" name="image" type="file" accept="image/*"></label>';
-    function categories() {
-      const data=InboxLedger.normalizeCategories(model().ledgerCategories);
-      form('category','记账自定义分类管理',Object.entries(data).map(([type,items])=>'<h3>'+(type==='expense'?'支出':'收入')+'</h3>'
-        +(items.length?items.map(name=>'<div class="life-service"><strong>'+esc(name)+'</strong>'+buttons('delete-category','删除','text-button','data-type="'+type+'" data-name="'+esc(name)+'"')+'</div>').join('')
-          :'<p class="life-sub">暂无自定义分类。</p>')).join('')+select('kind','收支',['支出','收入'])+fields('value','新增分类','','text','required maxlength="24"'),'添加分类');
+    let categoryTab='expense';
+    function categories(message='') {
+      const items=InboxLedger.normalizeCategories(model().ledgerCategories)[categoryTab];
+      const expense=categoryTab==='expense',kind=expense?'支出':'收入';
+      const tab=(key,name)=>buttons('category-tab',name,'','data-type="'+key+'" aria-pressed="'+(categoryTab===key)+'"');
+      const tags=items.map(name=>'<li><span>'+esc(name)+'</span>'
+        +buttons('delete-category','×','plain','data-type="'+categoryTab+'" data-name="'+esc(name)+'" aria-label="删除分类 '+esc(name)+'"')+'</li>').join('');
+      const defaults=InboxLedger.defaultCategories(categoryTab).map(name=>'<span>'+esc(name)+'</span>').join('');
+      form('category','记账自定义分类管理',
+        '<div class="ledger-segments" aria-label="收支类型">'+tab('expense','支出')+tab('income','收入')+'</div>'
+        +'<h3>自定义'+kind+'分类 <span class="life-badge">'+items.length+' 项</span></h3>'
+        +(tags?'<ul class="category-chip-list">'+tags+'</ul>':'<p class="category-empty">暂无自定义'+kind+'分类，可在下方添加「'+(expense?'宵夜」「社团':'奖学金」「兼职')+'」等常用分类。</p>')
+        +'<h3>系统默认</h3><div class="category-defaults">'+defaults+'</div>'
+        +'<p class="category-notice" role="status">'+esc(message)+'</p>','添加');
+      const footer=dialog.querySelector('footer');
+      footer.className='category-add';
+      footer.insertAdjacentHTML('afterbegin','<input class="input" name="value" maxlength="12" required aria-label="新增'+kind+'分类" placeholder="新增'+kind+'分类（1–12 字）">');
+      const field=footer.querySelector('input');
+      const limit=(event,text)=>{
+        if(!text||field.value.length+text.length-(field.selectionEnd-field.selectionStart)<=field.maxLength)return;
+        event.preventDefault();
+        dialog.querySelector('.category-notice').textContent='';
+        dialog.querySelector('[data-life-error]').textContent='分类名最多 12 字，请缩短后再添加。';
+      };
+      field.addEventListener('paste',event=>limit(event,event.clipboardData?.getData('text')));
+      field.addEventListener('beforeinput',event=>{if(!event.isComposing)limit(event,event.data);});
+      field.addEventListener('input',()=>{
+        dialog.querySelector('.category-notice').textContent='';
+        dialog.querySelector('[data-life-error]').textContent='';
+      });
+      dialog.scrollTop=0;
     }
 
     function importOrders(input) {
@@ -996,6 +1162,8 @@
         const row=model().ujingMachines.find(item=>item.id===button.dataset.id);
         form('machine-scan','识别洗衣机','<label class="outline washer-photo-label">拍照 / 选图扫机身二维码'
           +'<input class="washer-photo" type="file" name="photo" accept="image/*"></label>'
+          +'<p class="life-sub">选图后自动识别并收藏，仅在本机读图。也可手动填写设备码。</p>'
+          +'<p role="status" data-scan-status></p>'
           +fields('qrUrl','二维码链接或设备码','','text','required maxlength="600"')
           +fields('label','楼层 / 机器备注',row?.label||'','text','maxlength="80"'),'识别并收藏');
         const scanForm=dialog.querySelector('form');
@@ -1003,13 +1171,16 @@
         scanForm.elements.photo.addEventListener('change',async()=>{
           const photo=scanForm.elements.photo.files[0];
           if(!photo)return;
-          notify('正在识别机身二维码…');
+          scanBusy(scanForm,'正在识别机身二维码…');
           try {
-            const address=await decodeWasherPhoto(photo);
+            await new Promise(resolve=>setTimeout(resolve,0));
+            const address=await decodeWasherPhoto(photo,()=>!dialog.open||!scanForm.isConnected);
             if(!dialog.open||!scanForm.isConnected)return;
             scanForm.elements.qrUrl.value=address;
-            scanForm.requestSubmit();
-          } catch(error) {if(scanForm.isConnected)errorFor(scanForm,error);}
+            scanBusy(scanForm,'已识别二维码，正在保存 / 查询设备…');
+            await new Promise(resolve=>setTimeout(resolve,90));
+            if(dialog.open&&scanForm.isConnected)scanForm.requestSubmit();
+          } catch(error) {if(scanForm.isConnected){scanBusy(scanForm);errorFor(scanForm,error);}}
           finally {scanForm.elements.photo.value='';}
         });
       },
@@ -1077,7 +1248,11 @@
         else {patch({parcelSmsAuto:false});rerender();}
       },
       settings:()=>native?native.openSettings():notify('请在安卓手机上查看系统权限。'),
-      'manage-categories':categories,
+      'update-main':()=>!update.available?refreshUpdate('update_check'):update.phase==='ready'?installUpdate(updateSession):refreshUpdate('update_download'),
+      'update-check':()=>refreshUpdate('update_check'),
+      'update-link':button=>request('update_open_url',{target:button.dataset.target}),
+      'manage-categories':()=>{categoryTab='expense';categories();},
+      'category-tab':button=>{categoryTab=button.dataset.type;categories();},
       'delete-category':button=>{patch({ledgerCategories:InboxLedger.changeCategory(model().ledgerCategories,button.dataset.type,button.dataset.name,true)});categories();}
     };
 
@@ -1151,17 +1326,27 @@
         if(mode==='power-window'){setPowerWindow(Number(data.days));return;}
         if(mode==='search') {await search(data.keyword,data.campus||(gps?'当前位置':campusKey));return;}
         if(mode==='machine-scan') {
-          requireWasherLogin();
           const qrUrl=washerCode(data.qrUrl);
           if(!qrUrl)throw Error('请输入 U净二维码链接或有效设备码。');
-          const session=accountRevision;
-          const previous=model().ujingMachines.find(row=>row.id===form.dataset.machineId);
-          const machine=await request('ujing_device_check',{qrUrl});
-          if(session!==accountRevision||!form.isConnected||!dialog.open)return;
-          if(previous?.deviceId&&machine.deviceId!==previous.deviceId)throw Error('识别到的是另一台机器。请扫描当前机器的机身二维码。');
-          const row=mergeMachines([], [{...previous,...machine,id:previous?.id,qrUrl,label:data.label,...checkedMachine(machine)}])[0];
-          if(!row)throw Error('未识别到具体洗衣机。');
-          saveMachines([row]);
+          scanBusy(form,'已识别二维码，正在保存 / 查询设备…');
+          const session=accountRevision,connected=Boolean(native&&status.connected);
+          let detail={};
+          if(connected)try {detail=await request('ujing_device_check',{qrUrl})||{};}
+          catch { /* A valid sticker remains usable offline. */ }
+          if(!form.isConnected||!dialog.open)return;
+          if(session!==accountRevision)detail={};
+          const rows=model().ujingMachines;
+          const saved=rows.find(row=>row.qrUrl===qrUrl);
+          const previous=rows.find(row=>row.id===form.dataset.machineId)||saved;
+          if(saved&&previous!==saved)throw Error('此二维码已绑定另一台收藏机器。');
+          const row=scannedMachine(qrUrl,data.label,detail,previous);
+          if(rows.some(other=>other!==previous&&row.deviceId&&other.deviceId===row.deviceId&&other.qrUrl&&other.qrUrl!==qrUrl))
+            throw Error('这台机器已绑定其他二维码，请从原收藏中编辑。');
+          const merged=mergeMachines(rows,[row]);
+          if(!merged.some(item=>item.qrUrl===qrUrl))throw Error('常用机器已满，请先移除一台。');
+          patch({ujingMachines:merged});
+          notify(!connected?'已保存洗衣机二维码，可直接去支付宝扫码；连接 U净账号后可查实时状态'
+            :detail.deviceId||row.lastCheckedAt?'已收藏洗衣机，可前往支付宝。':'已保存二维码，可前往支付宝。暂未查到设备详情，请稍后刷新。');
         }
         if(mode==='machine-edit') {
           const old=model().ujingMachines.find(row=>row.id===form.dataset.machineId);
@@ -1183,15 +1368,22 @@
           if(!target) throw Error('请粘贴包含设备码的二维码链接，或输入设备编号、楼栋名。');
           if(!native||!status.connected) throw Error('请先在 Android 的「我的」连接 U净账号。');
           if(target.kind==='keyword'){await search(target.value);dialog.close();return;}
-          const detail=await request('ujing_device',target);
+          const original=washerQr(data.target);
+          const detail=await request('ujing_device',original?{...target,qrUrl:original}:target);
           const previous=model().ujingFavorites.find(row=>row.id===String(detail.id));
-          const qrUrl=target.kind==='cd'?washerCode(data.target):previous?.qrUrl;
+          const qrUrl=original||(target.kind==='cd'?washerCode(data.target):previous?.qrUrl);
           const store=normalizeStore({...detail,qrUrl});
           if(!store) throw Error('没有找到设备所在楼层。');
           patch({ujingFavorites:[store,...model().ujingFavorites.filter(row=>row.id!==store.id)].slice(0,24)});
           notify('已收藏 '+store.name);
         }
-        if(mode==='category') {patch({ledgerCategories:InboxLedger.changeCategory(model().ledgerCategories,data.kind==='支出'?'expense':'income',data.value)});categories();return;}
+        if(mode==='category') {
+          const next=InboxLedger.changeCategory(model().ledgerCategories,categoryTab,data.value);
+          patch({ledgerCategories:next});
+          categories('已添加分类“'+next[categoryTab].at(-1)+'”');
+          dialog.querySelector('[name=value]').focus();
+          return;
+        }
         if(mode==='parcel-import') {
           let text=data.text;
           let rows=parseParcels(text);
@@ -1218,14 +1410,14 @@
         if(mode==='login-ujing') {status=await request('ujing_login',{mobile:data.mobile,captcha:data.captcha});notify('U净账号已连接。');}
         dialog.close();rerender();
       } catch(error) {errorFor(form,error);}
-      finally {working.delete(mode);submit.disabled=false;}
+      finally {working.delete(mode);submit.disabled=false;if(mode==='machine-scan')scanBusy(form);}
     });
-    return {render,autoScan,receiveSms,receiveLocation,addParcels,importOrders,recordPower,refreshLogin,refreshExpress,syncExpress,showIdentity,assistantLaundry,
+    return {render,leaveUpdate,autoScan,receiveSms,receiveLocation,addParcels,importOrders,recordPower,refreshLogin,refreshExpress,syncExpress,showIdentity,assistantLaundry,
       assistantSnapshot:()=>({remainingMinutes:running?.running?Number(running.minutes)||null:null}),
       close:()=>{if(!dialog.open)return false;dialog.close();return true;}};
   }
 
-  const api={deletePicked,prunePickedParcels,mount,venueTask,laundryTarget,laundryCampuses,parseParcels,mergeParcels,groupParcels,electricityStats,parsePower,mergeUsage,usageStats,remainingDays,normalizeState,normalizeStore,mergeMachines,washerQr,decodeWasherPhoto,identitySvg,washPrograms,labels};
+  const api={deletePicked,prunePickedParcels,mount,venueTask,laundryTarget,laundryCampuses,parseParcels,mergeParcels,groupParcels,electricityStats,parsePower,mergeUsage,usageStats,remainingDays,normalizeState,normalizeStore,mergeMachines,washerQr,washerCode,scannedMachine,decodeWasherPhoto,identitySvg,washPrograms,labels};
   if(typeof module==='object'&&module.exports) module.exports=api;
   else globalThis.InboxLife=api;
 })();

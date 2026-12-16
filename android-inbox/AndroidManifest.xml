@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.suyan.inbox" android:versionCode="36" android:versionName="1.0.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.suyan.inbox" android:versionCode="37" android:versionName="1.0.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
         <package android:name="com.shizhuang.duapp" />
         <package android:name="com.ss.android.ugc.aweme" />
@@ -32,6 +33,8 @@
         android:theme="@style/InboxTheme" android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="false">
         <activity android:name=".ExpressAuthPortal" android:exported="false" />
+        <provider android:name=".UpdateApkProvider" android:authorities="cn.suyan.inbox.update"
+            android:exported="false" android:grantUriPermissions="true" />
         <provider android:name=".ScanPhotoProvider" android:authorities="cn.suyan.inbox.photo"
             android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden">

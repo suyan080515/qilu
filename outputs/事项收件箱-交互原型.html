@@ -395,6 +395,7 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
   <section id="academic" hidden></section>
   <section id="exams" hidden></section>
 </main>
+<main class="layout" id="update" hidden></main>
 <main class="layout" id="mine" hidden><div id="life-profile"></div>  <section class="panel widget-entry" id="widget-entry" aria-labelledby="widget-title" hidden>
     <div class="widget-entry-main">
       <div><h2 id="widget-title">今日课表与待办</h2><p id="widget-status" role="status">在手机桌面查看今日课程和待办。</p></div>
@@ -694,6 +695,9 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
 
   const studyPanel=document.getElementById('study-progress');
   const studyView=InboxStudy.mount({panel:studyPanel,getPlans:()=>state.studyPlans,save:studyPlans=>saveLife({studyPlans}),
+    cloudAvailable:()=>cloudEnabled,
+    extractStudy:async file=>callAssistant('study',{image:await imageForAssistant(file)}),
+    readImage:async (file,progress)=>IntakeFiles.imageText(file,progress),
     newId:id,clockDay,clockTime:()=>hour.format(new Date()),notify,alarmAllowed:android?()=>android.alarmPermission():null});
   const minePanel=document.getElementById('mine');
   function saveLife(patch) {
@@ -723,8 +727,8 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
     openGroups.add(group.id);
   }
   const lifeView=InboxLife.mount({openConfirm,
-    school:schoolPanel,mine:document.getElementById('life-profile'),getState:()=>state,save:saveLife,show:showPage,current:()=>currentPage,
-    clockDay,notify,native:android,request:(route,data)=>nativeRequest(route,data),portal:openSchoolPortal,newId:id,reminder:campusReminder,saveVenue,
+    school:schoolPanel,mine:document.getElementById('life-profile'),updatePanel:document.getElementById('update'),getState:()=>state,save:saveLife,show:showPage,current:()=>currentPage,
+    clockDay,notify,native:android,request:(route,data)=>nativeRequest(route,data,route==='update_check'?90000:62000),portal:openSchoolPortal,newId:id,reminder:campusReminder,saveVenue,
     markUrl:document.querySelector('.mark img').getAttribute('src'),
     cloudAvailable:()=>cloudEnabled,extractParcels:async file=>callAssistant("parcels",{image:await imageForAssistant(file)}),
     readImage:async file=>(await InboxSchool.material(file,notify,500)).text,
@@ -1062,6 +1066,8 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
 
     ledgerPanel.hidden=page!=='ledger';
     minePanel.hidden=page!=='mine';
+    document.getElementById('update').hidden=page!=='update';
+    if(changed)lifeView.leaveUpdate?.();
     const onCampus=page==='campus-home'||Object.hasOwn(InboxLife.labels,page);
     schoolPanel.hidden=!onCampus;
     for(const name of ['campus-home',...Object.keys(InboxLife.labels)]) document.getElementById(name).hidden=page!==name;
@@ -1087,8 +1093,8 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
     document.querySelector('[data-action=show-intake]').setAttribute('aria-pressed',String(!intakePanel.hidden));
     document.querySelector('[data-action=show-school]').setAttribute('aria-pressed',String(!schoolPanel.hidden));
     document.querySelector('[data-action=show-ledger]').setAttribute('aria-pressed',String(!ledgerPanel.hidden));
-    document.querySelector('[data-action=show-mine]').setAttribute('aria-pressed',String(page==='mine'));
-    if(['campus-home','parcels','ujing','electricity','venues','mine'].includes(page)) {
+    document.querySelector('[data-action=show-mine]').setAttribute('aria-pressed',String(page==='mine'||page==='update'));
+    if(['campus-home','parcels','ujing','electricity','venues','mine','update'].includes(page)) {
       lifeView.render(page,changed);
       if(changed&&['mine','ujing'].includes(page)) lifeView.refreshLogin(page==='ujing');
       if(changed&&['mine','parcels'].includes(page))void lifeView.refreshExpress();
@@ -1397,6 +1403,7 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
     }
     if(android) {
       const complete=(system,input,limit)=>nativeRequest('completion',{system,input,limit});
+      if(endpoint==='study')return InboxAssistant.extractStudy(payload,complete);
       if(endpoint==='parcels')return InboxAssistant.extractParcels(payload,complete);
       if(endpoint==='schedule') return InboxAssistant.extractSchedule(payload,complete);
       return endpoint==='extract'?InboxAssistant.extract(payload,complete):InboxAssistant.assistant(payload,complete);
@@ -1980,6 +1987,7 @@ button.tick[aria-checked="true"]{background:#1F6E58;border-color:#1F6E58}
       if(ledgerView?.closeDialog()) return;
       if(studyView.close()||examView.close()||backupView.close()||campusView.close()||lifeView.close()) return;
       if(currentPage==='intake'&&intake.phase==='review'){intake.phase='input';drawIntake();return;}
+      if(currentPage==='update'){showPage('mine');return;}
       if(Object.hasOwn(InboxLife.labels,currentPage)){showPage('campus-home');return;}
       if(currentPage!=='workspace'){showPage('workspace');return;}
       android.exitUi();

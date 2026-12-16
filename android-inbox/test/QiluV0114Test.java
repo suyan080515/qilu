@@ -29,7 +29,7 @@ public class QiluV0114Test {
         check(b.add("sample")&&!b.add("sample"));
         check(ExpressAuthPortal.OrderBatch.take(b.token)!=null&&ExpressAuthPortal.OrderBatch.take(b.token)==null);
         String xml=read("AndroidManifest.xml");
-        check(xml.contains("versionCode=\"36\"")&&xml.contains("versionName=\"1.0.1\""));
+        check(xml.contains("versionCode=\"37\"")&&xml.contains("versionName=\"1.0.2\""));
         System.out.println("QiluV0114Test PASS");
     }
 }

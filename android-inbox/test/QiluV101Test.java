@@ -13,8 +13,8 @@ public class QiluV101Test {
         Element manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(Paths.get(System.getProperty("qilu.project"), "AndroidManifest.xml").toFile())
             .getDocumentElement();
-        check("36".equals(manifest.getAttribute("android:versionCode")));
-        check("1.0.1".equals(manifest.getAttribute("android:versionName")));
+        check("37".equals(manifest.getAttribute("android:versionCode")));
+        check("1.0.2".equals(manifest.getAttribute("android:versionName")));
         for (String value : new String[]{null, "", "unknown", "HUNNU", "deepseek"}) {
             check("deepseek".equals(normalizeProvider(value)));
         }

@@ -35,7 +35,9 @@ test('washer status routes use BA and reserve adds the washer type ID',()=>{
   const source=java('UJingClient');
   assert.match(source,/case "ujing_store":[\s\S]*?app\/washer\/store\/info\?storeId=.*?,auth,false,"BA"\)/);
   assert.match(source,/devices\/reserve\?storeId=.*?&deviceTypeId=.*?,auth,false,"BA"\)/);
-  assert.match(source,/case "ujing_device":[\s\S]*?devices\/scanWasherCode[\s\S]*?encode\(value\)\),auth,false,"BA"\)/);
+  assert.match(source,/case "ujing_device":[\s\S]*?scanWasher\(qr\.isEmpty\(\)\?value:qr,"",true/);
+  assert.match(source,/call\("devices\/scanWasherCode",[\s\S]*?auth,false,appCode\)/);
+  assert.match(source,/for\(String appCode:new String\[\]\{"BA","ZA"\}\)/);
 });
 
 test('saved machine status and QR survive normalization and stale history does not erase them',()=>{

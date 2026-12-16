@@ -11,6 +11,11 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.net.URI;
+import java.net.URLDecoder;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.HttpsURLConnection;
@@ -124,17 +129,7 @@ final class UJingClient {
                 String auth=token();
                 if(!qr.isEmpty()) {
                     if(!validWasherQr(qr)) throw new Failure("请输入 U净洗衣机的二维码链接。");
-                    JSONObject scanned;
-                    try {
-                        scanned=call("devices/scanWasherCode",new JSONObject().put("qrCode",qr),auth,false,"BA");
-                    }catch(ApiFailure failure){
-                        if(!failure.reason.isEmpty()&&!id.isEmpty())
-                            return new JSONObject().put("deviceId",id).put("createOrderEnabled",false).put("reason",failure.reason);
-                        throw failure;
-                    }
-                    JSONObject machine=machine(scanned);
-                    if(machine.optString("deviceId").isEmpty())throw new Failure("未识别到具体洗衣机。");
-                    return machine.put("qrUrl",qr);
+                    return scanWasher(qr,id,false,(url,appCode)->scanRequest(url,auth,appCode)).put("qrUrl",qr);
                 }
                 if(!LiveCampusValues.validDeviceCode(id))throw new Failure("请先绑定这台机器的二维码或设备编号。");
                 try{
@@ -153,13 +148,11 @@ final class UJingClient {
                 JSONObject detail;
                 String id=value;
                 if(!"storeId".equals(kind)) {
-                    JSONObject data=call("devices/scanWasherCode",new JSONObject().put("qrCode",
-                        "http://q.ujing.com.cn/6d/index.html?cd="+encode(value)),auth,false,"BA");
-                    if(data.optJSONObject("result")!=null)data=data.getJSONObject("result");
-                    JSONObject device=data.optJSONObject("device");
-                    JSONObject store=data.optJSONObject("store");
-                    id=data.optString("storeId",device==null?"":device.optString("storeId"));
-                    if(id.isEmpty()&&store!=null) id=store.optString("id");
+                    String qr=input.optString("qrUrl").trim();
+                    if(!qr.isEmpty()&&!validWasherQr(qr))throw new Failure("请输入 U净机身二维码链接。");
+                    JSONObject device=scanWasher(qr.isEmpty()?value:qr,"",true,
+                        (url,appCode)->scanRequest(url,auth,appCode));
+                    id=device.optString("storeId");
                     if(!LiveCampusValues.validDeviceCode(id)) throw new Failure("未能从设备编号确认楼层，请按校区查找。");
                 }
                 detail=call("app/washer/store/info?storeId="+encode(id),null,auth,false,"BA");
@@ -193,6 +186,71 @@ final class UJingClient {
         }catch(java.net.URISyntaxException invalid){return false;}
     }
 
+    private JSONObject scanRequest(String url,String auth,String appCode) throws Exception {
+        return call("devices/scanWasherCode",new JSONObject().put("qrCode",url),auth,false,appCode);
+    }
+
+    private static String qrCode(String qr) {
+        if(!validWasherQr(qr))return "";
+        String query=URI.create(qr).getRawQuery();
+        if(query!=null)for(String part:query.split("&")){
+            if(!part.startsWith("cd="))continue;
+            try {
+                String code=URLDecoder.decode(part.substring(3),"UTF-8");
+                if(LiveCampusValues.validDeviceCode(code))return code;
+            } catch(Exception invalid) {return "";}
+        }
+        return "";
+    }
+
+    static List<String> candidateWasherQrs(String qrOrCode) {
+        List<String> urls=new ArrayList<>();
+        boolean complete=validWasherQr(qrOrCode);
+        if(complete)urls.add(qrOrCode);
+        String code=complete?qrCode(qrOrCode):qrOrCode;
+        if(!LiveCampusValues.validDeviceCode(code))return urls;
+        // The validated alphabet contains only unreserved URL characters.
+        String path=complete?URI.create(qrOrCode).getPath():"";
+        if(!complete||path.contains("/6d/"))urls.add("https://q.ujing.com.cn/ucqrc/index.html?cd="+code);
+        if(!complete||path.contains("/ucqrc/"))urls.add("http://q.ujing.com.cn/6d/index.html?cd="+code);
+        return urls;
+    }
+
+    static List<String> alipayLaunchUrls(String qrUrl) {
+        if(!validWasherQr(qrUrl))return java.util.Collections.emptyList();
+        String base="alipays://platformapi/startapp?";
+        try {
+            String encoded=encode(qrUrl);
+            String mini=base+"appId=2021002174638299&page=pages/home/home&query="+encode("qrCode="+encoded);
+            String scan=base+"saId=10000007&qrcode="+encoded, alt=base+"appId=10000007&qrcode="+encoded;
+            return URI.create(qrUrl).getPath().contains("/ucqrc/")?Arrays.asList(mini,scan,alt):Arrays.asList(scan,alt,mini);
+        } catch(java.io.UnsupportedEncodingException impossible){throw new AssertionError(impossible);}
+    }
+
+    interface ScanLookup {JSONObject scan(String qr,String appCode) throws Exception;}
+
+    static JSONObject scanWasher(String qr,String knownId,boolean needStore,ScanLookup lookup) throws Exception {
+        JSONObject partial=null;
+        Failure last=null;
+        for(String url:candidateWasherQrs(qr))for(String appCode:new String[]{"BA","ZA"}) {
+            try {
+                JSONObject parsed=machine(lookup.scan(url,appCode));
+                if(LiveCampusValues.validDeviceCode(parsed.optString(needStore?"storeId":"deviceId")))return parsed;
+                if(partial==null||parsed.has("createOrderEnabled"))partial=parsed;
+            } catch(ApiFailure rejected) {
+                if(!rejected.reason.isEmpty()){
+                    if(needStore)throw rejected;
+                    return new JSONObject().put("deviceId",knownId).put("createOrderEnabled",false).put("reason",rejected.reason);
+                }
+                last=rejected;
+            } catch(HttpFailure rejected) {last=rejected;}
+        }
+        // A sticker code is not necessarily the device ID. Keep it in qrUrl for later refresh.
+        if(!needStore&&partial!=null)return partial.put("deviceId",knownId);
+        if(last!=null)throw last;
+        throw new Failure("未能从设备编号确认楼层，请按校区查找。");
+    }
+
     private static String field(JSONObject row,String... keys) {
         if(row==null)return "";
         for(String key:keys) {
@@ -206,13 +264,18 @@ final class UJingClient {
         JSONObject row=data.optJSONObject("result");
         if(row==null)row=data;
         JSONObject device=row.optJSONObject("device");
+        if(device==null)device=row.optJSONObject("deviceInfo");
+        if(device==null)device=row.optJSONObject("washer");
         JSONObject store=row.optJSONObject("store");
-        String id=field(row,"deviceId","washerId");
-        if(id.isEmpty())id=field(device,"deviceId","id");
+        if(store==null&&device!=null)store=device.optJSONObject("store");
+        if(store==null)store=data.optJSONObject("store");
+        String id=field(row,"deviceId","washerId","equipmentId","machineId");
+        if(id.isEmpty())id=field(device,"deviceId","washerId","equipmentId","machineId","id");
+        if(id.isEmpty()&&!row.has("orderId"))id=field(row,"id");
         String name=field(row,"deviceName","washerName","name");
-        if(name.isEmpty())name=field(device,"deviceName","name");
-        String no=field(row,"deviceNo","deviceNumber");
-        if(no.isEmpty())no=field(device,"deviceNo","deviceNumber");
+        if(name.isEmpty())name=field(device,"deviceName","washerName","name");
+        String no=field(row,"deviceNo","deviceNumber","washerNo");
+        if(no.isEmpty())no=field(device,"deviceNo","deviceNumber","washerNo");
         String type=field(row,"deviceTypeName");
         if(type.isEmpty())type=field(device,"deviceTypeName","typeName");
         if(name.isEmpty()&&!no.isEmpty())name=no.matches("[0-9]+")?no+"号"+(type.isEmpty()?"洗衣机":type):no;
@@ -224,6 +287,8 @@ final class UJingClient {
         String qr=field(row,"qrUrl","qrCodeUrl","qrCode");
         if(qr.isEmpty())qr=field(device,"qrUrl","qrCodeUrl","qrCode");
         String reason=field(row,"reason","statusRemark");
+        if(reason.isEmpty())reason=field(device,"reason","statusRemark");
+        if(location.isEmpty())location=field(device,"storeName");
         String status=field(row,"status","deviceStatus");
         if(status.isEmpty())status=field(device,"status","deviceStatus");
         Object enabled=row.opt("createOrderEnabled");
@@ -384,14 +449,14 @@ final class UJingClient {
         }
     }
 
-    private static String encode(String value) throws Exception {
+    private static String encode(String value) throws java.io.UnsupportedEncodingException {
         return URLEncoder.encode(value,"UTF-8");
     }
 
     static class Failure extends Exception {
         Failure(String text) {super(text);}
     }
-    private static final class ApiFailure extends Failure {
+    static final class ApiFailure extends Failure {
         final int code;
         final String reason;
         ApiFailure(int code,String message) {
@@ -403,7 +468,7 @@ final class UJingClient {
         }
     }
 
-    private static final class HttpFailure extends Failure {
+    static final class HttpFailure extends Failure {
         final int status;
         HttpFailure(int status) {super("U净服务暂时不可用（"+status+"）。");this.status=status;}
     }
